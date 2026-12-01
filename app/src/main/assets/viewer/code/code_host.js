@@ -7,6 +7,8 @@
   const extParam = (params.get("ext") || "").toLowerCase();
   const initialNight = params.get("night") === "1";
   const initialDir = params.get("dir") || "auto";
+  const appLang = (params.get("lang") || navigator.language || "en").toLowerCase();
+  const isArabicUi = appLang.startsWith("ar");
 
   const langBadge = document.getElementById("lang-badge");
   const statsLabel = document.getElementById("stats-label");
@@ -27,6 +29,9 @@
   if (initialNight) {
     document.body.classList.add("night-mode");
   }
+  btnModePreview.textContent = isArabicUi ? "معاينة" : "Preview";
+  btnModeSource.textContent = isArabicUi ? "الكود" : "Source";
+  btnWrapToggle.textContent = isArabicUi ? "التفاف" : "Wrap";
 
   function detectLanguageLabel(ext, isHtml) {
     if (isHtml) return "HTML";
@@ -165,7 +170,9 @@
   function renderCodeTable(text) {
     const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const lines = normalized.split("\n");
-    statsLabel.textContent = lines.length + " lines • " + normalized.length.toLocaleString() + " chars";
+    statsLabel.textContent = isArabicUi
+      ? `${lines.length} سطر • ${normalized.length.toLocaleString()} حرف`
+      : `${lines.length} lines • ${normalized.length.toLocaleString()} chars`;
 
     const rowsHtml = [];
     for (let i = 0; i < lines.length; i++) {

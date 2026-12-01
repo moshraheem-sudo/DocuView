@@ -80,8 +80,9 @@ class PowerPointRendererModule(
     }
 
     val encodedDoc = Uri.encode(docUrl)
+    val appLang = Uri.encode(java.util.Locale.getDefault().language.ifBlank { "en" })
     val viewerUrl = "${DocumentSecurityManager.SANDBOX_ORIGIN}/assets/viewer/pptx/pptx_viewer.html" +
-      "?doc=$encodedDoc&legacy=${if (isLegacyPpt) 1 else 0}&night=${if (nightMode) 1 else 0}"
+      "?doc=$encodedDoc&legacy=${if (isLegacyPpt) 1 else 0}&night=${if (nightMode) 1 else 0}&lang=$appLang"
     webView.loadUrl(viewerUrl)
   }
 

@@ -46,7 +46,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class HomeTab { RECENT, FOLDERS, FAVORITES, ENGINES }
+enum class HomeTab { RECENT, FOLDERS, TOOLS, FAVORITES, ENGINES }
 
 enum class SortOrder {
   RECENT_OPENED,
@@ -274,9 +274,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
       result.onSuccess { release ->
         if (release == null) {
           if (manual) {
-            updateStateFlow.value = AppUpdateState.Error(
-              getApplication<Application>().getString(R.string.update_no_apk_found)
-            )
+            updateStateFlow.value = AppUpdateState.Monitoring(System.currentTimeMillis())
           }
           return@launch
         }
@@ -289,7 +287,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
           updateManager.showUpdateAvailableNotification(release)
           executeUpdateDownload(release)
         } else if (manual) {
-          updateStateFlow.value = AppUpdateState.UpToDate(System.currentTimeMillis())
+          updateStateFlow.value = AppUpdateState.Monitoring(System.currentTimeMillis())
         }
       }.onFailure { err ->
         if (manual) {

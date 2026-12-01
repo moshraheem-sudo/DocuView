@@ -773,6 +773,430 @@ class DocumentViewerRobolectricTest {
     assertEquals(0, composeTestRule.onAllNodesWithText("GITHUP", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
   }
 
+  @Test
+  fun `PdfToolsEngine converts images to PDF, splits pages, deletes embedded image inside PDF, compresses, and merges`() {
+    val engine = com.example.documentviewer.pdftools.PdfToolsEngine(context)
+
+    val imgFile1 = File(context.cacheDir, "photo_one.png")
+    val imgFile2 = File(context.cacheDir, "photo_two.png")
+    listOf(imgFile1 to android.graphics.Color.BLUE, imgFile2 to android.graphics.Color.RED).forEach { (f, color) ->
+      val bmp = android.graphics.Bitmap.createBitmap(480, 640, android.graphics.Bitmap.Config.ARGB_8888)
+      bmp.eraseColor(color)
+      FileOutputStream(f).use { fos ->
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, fos)
+      }
+      bmp.recycle()
+    }
+
+    val createdPdfRes = kotlinx.coroutines.runBlocking {
+      engine.createPdfFromImages(
+        images = listOf(
+          com.example.documentviewer.pdftools.SelectedImageItem(Uri.fromFile(imgFile1), "photo_one.png"),
+          com.example.documentviewer.pdftools.SelectedImageItem(Uri.fromFile(imgFile2), "photo_two.png")
+        ),
+        outputBaseName = "AlbumTest",
+        pageSizeMode = com.example.documentviewer.pdftools.PdfPageSizeMode.A4_AUTO_FIT
+      )
+    }
+    assertTrue(createdPdfRes.isSuccess)
+    val albumPdf = createdPdfRes.getOrThrow().files.single()
+    assertTrue(albumPdf.exists() && albumPdf.length() > 500L)
+
+    // Verify 2 pages & 2 embedded images
+    val inspected = kotlinx.coroutines.runBlocking { engine.inspectPdf(albumPdf) }.getOrThrow()
+    assertEquals(2, inspected.pageCount)
+    assertEquals(2, inspected.embeddedImages.size)
+
+    // Remove embedded image on page 1 inside PDF (without deleting page 1)
+    val firstImg = inspected.embeddedImages.first { it.pageNumber == 1 }
+    val cleanedRes = kotlinx.coroutines.runBlocking {
+      engine.removeEmbeddedImagesAndPages(
+        sourcePdf = albumPdf,
+        imagesToRemove = listOf(firstImg),
+        pagesToRemove = emptySet(),
+        outputFileName = "AlbumCleaned.pdf"
+      )
+    }
+    assertTrue(cleanedRes.isSuccess)
+    val cleanedPdf = cleanedRes.getOrThrow().files.single()
+    val reInspected = kotlinx.coroutines.runBlocking { engine.inspectPdf(cleanedPdf) }.getOrThrow()
+    assertEquals(2, reInspected.pageCount)
+    assertEquals(1, reInspected.embeddedImages.size)
+
+    // Split every page into separate PDFs
+    val splitRes = kotlinx.coroutines.runBlocking {
+      engine.splitPdf(
+        sourcePdf = albumPdf,
+        mode = com.example.documentviewer.pdftools.SplitModeType.EVERY_PAGE,
+        outputBaseName = "SplitAlbum"
+      )
+    }
+    assertTrue(splitRes.isSuccess)
+    val splitFiles = splitRes.getOrThrow().files
+    assertEquals(2, splitFiles.size)
+
+    // Compress PDF
+    val compressRes = kotlinx.coroutines.runBlocking {
+      engine.compressPdf(
+        sourcePdf = albumPdf,
+        level = com.example.documentviewer.pdftools.CompressionLevel.HIGH,
+        outputFileName = "AlbumCompressed.pdf"
+      )
+    }
+    assertTrue(compressRes.isSuccess)
+    val compressedPdf = compressRes.getOrThrow().files.single()
+    assertTrue(compressedPdf.exists() && compressedPdf.length() > 0L)
+
+    // Merge the 2 split PDFs back together
+    val mergeRes = kotlinx.coroutines.runBlocking {
+      engine.mergePdfs(sourcePdfs = splitFiles, outputFileName = "MergedBack.pdf")
+    }
+    assertTrue(mergeRes.isSuccess)
+    val mergedPdf = mergeRes.getOrThrow().files.single()
+    val mergedInfo = kotlinx.coroutines.runBlocking { engine.inspectPdf(mergedPdf) }.getOrThrow()
+    assertEquals(2, mergedInfo.pageCount)
+
+    // Clean temporary test files
+    imgFile1.delete()
+    imgFile2.delete()
+    albumPdf.delete()
+    cleanedPdf.delete()
+    compressedPdf.delete()
+    mergedPdf.delete()
+    splitFiles.forEach { it.delete() }
+  }
+
+  @Test
+  fun `HomeScreen renders PDF Tools tab and all nine studio tool cards`() {
+    var selectedTool: com.example.documentviewer.pdftools.PdfToolType? = null
+    composeTestRule.setContent {
+      LocalizedAppContainer(appLanguage = AppLanguage.ARABIC) { isArabic ->
+        MyApplicationTheme(darkTheme = false) {
+          HomeScreen(
+            uiState = HomeUiState(selectedTab = HomeTab.TOOLS),
+            isArabic = isArabic,
+            onPickDocument = {},
+            onOpenDocument = {},
+            onToggleFavorite = {},
+            onRemoveRecent = {},
+            onSelectTab = {},
+            onSelectCategory = {},
+            onSearchQueryChange = {},
+            onThemeModeChange = {},
+            onLanguageChange = {},
+            onContinuousPdfChange = {},
+            onKeepScreenOnChange = {},
+            onClearHistory = {},
+            onErrorConsumed = {},
+            onSelectPdfTool = { selectedTool = it }
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tab_tools").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tool_card_image_to_pdf").assertIsDisplayed().performClick()
+    assertEquals(com.example.documentviewer.pdftools.PdfToolType.IMAGE_TO_PDF, selectedTool)
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_merge_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_merge_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_unlock_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_unlock_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_protect_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_protect_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_watermark_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_watermark_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_organize_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_organize_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("pdf_tools_grid").performScrollToNode(hasTestTag("tool_card_compress_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_compress_pdf").assertIsDisplayed()
+  }
+
+  @Test
+  fun `PdfToolWorkspaceSheet in English renders pure English strings with zero Arabic characters`() {
+    val toolsToCheck = listOf(
+      com.example.documentviewer.pdftools.PdfToolType.IMAGE_TO_PDF,
+      com.example.documentviewer.pdftools.PdfToolType.MERGE_PDF,
+      com.example.documentviewer.pdftools.PdfToolType.UNLOCK_PDF,
+      com.example.documentviewer.pdftools.PdfToolType.PROTECT_PDF,
+      com.example.documentviewer.pdftools.PdfToolType.WATERMARK_PDF,
+      com.example.documentviewer.pdftools.PdfToolType.ORGANIZE_PDF
+    )
+    val arabicCharRegex = Regex("[\\u0600-\\u06FF]")
+    val dummyPdf = File(context.cacheDir, "english_modal_dummy.pdf").apply { writeText("%PDF-1.4\n%%EOF") }
+    val activeToolState = androidx.compose.runtime.mutableStateOf(toolsToCheck.first())
+
+    composeTestRule.setContent {
+      val tool = activeToolState.value
+      LocalizedAppContainer(appLanguage = AppLanguage.ENGLISH) {
+        MyApplicationTheme(darkTheme = false) {
+          com.example.documentviewer.pdftools.ui.PdfToolWorkspaceSheet(
+            state = com.example.documentviewer.pdftools.PdfToolsUiState(
+              activeTool = tool,
+              sourcePdfFile = dummyPdf,
+              sourcePdfName = "Sample.pdf",
+              inspection = com.example.documentviewer.pdftools.PdfInspectionResult(
+                pageCount = 2,
+                pages = listOf(
+                  com.example.documentviewer.pdftools.PdfPagePreviewItem(1, null),
+                  com.example.documentviewer.pdftools.PdfPagePreviewItem(2, null)
+                ),
+                embeddedImages = emptyList(),
+                isPasswordProtected = (tool == com.example.documentviewer.pdftools.PdfToolType.UNLOCK_PDF)
+              ),
+              organizePages = listOf(
+                com.example.documentviewer.pdftools.OrganizePageItem(originalPageNumber = 1),
+                com.example.documentviewer.pdftools.OrganizePageItem(originalPageNumber = 2)
+              )
+            ),
+            libraryDocuments = emptyList(),
+            onDismiss = {},
+            onPickImages = {},
+            onRemoveImageAt = {},
+            onMoveImageAt = { _, _ -> },
+            onImageOutputNameChange = {},
+            onImagePageSizeModeChange = {},
+            onCreatePdfFromImages = {},
+            onPickPdfFromDevice = {},
+            onPickPdfFromLibrary = { _, _ -> },
+            onSplitModeChange = {},
+            onSplitRangeChange = {},
+            onSplitChunkSizeChange = {},
+            onSplitOutputNameChange = {},
+            onRunSplitPdf = {},
+            onToggleEmbeddedImage = {},
+            onTogglePageRemoval = {},
+            onRunCleanPdf = {},
+            onCompressionLevelChange = {},
+            onRunCompressPdf = {},
+            onAddMergePdfs = {},
+            onAddAllLibraryPdfsToMerge = {},
+            onClearMergeItems = {},
+            onRemoveMergeItem = {},
+            onMoveMergeItem = { _, _ -> },
+            onMergeOutputNameChange = {},
+            onRunMergePdfs = {},
+            onOpenOutputDocument = {},
+            onSaveOutputCopy = {}
+          )
+        }
+      }
+    }
+
+    toolsToCheck.forEach { tool ->
+      activeToolState.value = tool
+      composeTestRule.waitForIdle()
+      val nodes = composeTestRule.onAllNodes(androidx.compose.ui.test.hasAnyChild(androidx.compose.ui.test.isRoot()).not())
+        .fetchSemanticsNodes()
+      nodes.forEach { node ->
+        val texts = node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() }
+        texts.forEach { annotated ->
+          assertTrue(
+            "Found unexpected Arabic text '${annotated.text}' in English modal for $tool",
+            !arabicCharRegex.containsMatchIn(annotated.text)
+          )
+        }
+      }
+    }
+    dummyPdf.delete()
+  }
+
+  @Test
+  fun `PdfToolsEngine merges 12 PDFs cleanly into a 12-page PDF`() {
+    val engine = com.example.documentviewer.pdftools.PdfToolsEngine(context)
+    val tempFiles = mutableListOf<File>()
+    try {
+      for (i in 1..12) {
+        val imgFile = File(context.cacheDir, "batch_$i.jpg")
+        val bmp = android.graphics.Bitmap.createBitmap(160, 200, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(i * 18, 90, 180))
+        FileOutputStream(imgFile).use { fos ->
+          bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, fos)
+        }
+        bmp.recycle()
+
+        val onePagePdf = kotlinx.coroutines.runBlocking {
+          engine.createPdfFromImages(
+            images = listOf(com.example.documentviewer.pdftools.SelectedImageItem(Uri.fromFile(imgFile), "batch_$i.jpg")),
+            outputBaseName = "BatchItem_$i",
+            pageSizeMode = com.example.documentviewer.pdftools.PdfPageSizeMode.A4_AUTO_FIT
+          )
+        }.getOrThrow().files.single()
+        tempFiles.add(onePagePdf)
+        imgFile.delete()
+      }
+
+      val mergeRes = kotlinx.coroutines.runBlocking {
+        engine.mergePdfs(sourcePdfs = tempFiles, outputFileName = "BatchMerged12.pdf")
+      }
+      assertTrue(mergeRes.isSuccess)
+      val merged = mergeRes.getOrThrow().files.single()
+      val info = kotlinx.coroutines.runBlocking { engine.inspectPdf(merged) }.getOrThrow()
+      assertEquals(12, info.pageCount)
+      merged.delete()
+    } finally {
+      tempFiles.forEach { it.delete() }
+    }
+  }
+
+  @Test
+  fun `PdfToolsEngine protectPdf and unlockPdf round-trip handles wrong and right passwords`() {
+    val engine = com.example.documentviewer.pdftools.PdfToolsEngine(context)
+    val samples = kotlinx.coroutines.runBlocking {
+      com.example.documentviewer.sample.RealSampleDocumentsGenerator.ensureSampleDocuments(context)
+    }
+    val samplePdf = samples.first { it.displayName.endsWith(".pdf") }.file
+
+    val protectedRes = kotlinx.coroutines.runBlocking {
+      engine.protectPdf(
+        sourcePdf = samplePdf,
+        openPassword = "DocuView@2026",
+        disallowCopyAndPrint = true,
+        outputFileName = "SecretProtected.pdf"
+      )
+    }
+    assertTrue(protectedRes.isSuccess)
+    val protectedPdf = protectedRes.getOrThrow().files.single()
+
+    val inspectProtected = kotlinx.coroutines.runBlocking { engine.inspectPdf(protectedPdf) }.getOrThrow()
+    assertTrue(inspectProtected.isPasswordProtected)
+
+    val wrongUnlock = kotlinx.coroutines.runBlocking {
+      engine.unlockPdf(sourcePdf = protectedPdf, password = "WrongPassword", outputFileName = "FailUnlock.pdf")
+    }
+    assertTrue(wrongUnlock.isFailure)
+    assertEquals("WRONG_PASSWORD", wrongUnlock.exceptionOrNull()?.message)
+
+    val rightUnlock = kotlinx.coroutines.runBlocking {
+      engine.unlockPdf(sourcePdf = protectedPdf, password = "DocuView@2026", outputFileName = "SuccessUnlock.pdf")
+    }
+    assertTrue(rightUnlock.isSuccess)
+    val unlockedPdf = rightUnlock.getOrThrow().files.single()
+    val inspectUnlocked = kotlinx.coroutines.runBlocking { engine.inspectPdf(unlockedPdf) }.getOrThrow()
+    assertEquals(false, inspectUnlocked.isPasswordProtected)
+    assertTrue(inspectUnlocked.pageCount >= 1)
+
+    protectedPdf.delete()
+    unlockedPdf.delete()
+  }
+
+  @Test
+  fun `PdfToolsEngine applyWatermark supports Arabic and English text plus transparent PNG image and organizePdf rotates and removes pages`() {
+    val engine = com.example.documentviewer.pdftools.PdfToolsEngine(context)
+
+    val img1 = File(context.cacheDir, "wm_p1.jpg")
+    val img2 = File(context.cacheDir, "wm_p2.jpg")
+    val logoPng = File(context.cacheDir, "wm_logo.png")
+    listOf(img1, img2).forEach { f ->
+      val b = android.graphics.Bitmap.createBitmap(240, 320, android.graphics.Bitmap.Config.ARGB_8888)
+      b.eraseColor(android.graphics.Color.LTGRAY)
+      FileOutputStream(f).use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+      b.recycle()
+    }
+    val logoBmp = android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888)
+    logoBmp.eraseColor(android.graphics.Color.argb(180, 200, 40, 40))
+    FileOutputStream(logoPng).use { logoBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    logoBmp.recycle()
+
+    val twoPagePdf = kotlinx.coroutines.runBlocking {
+      engine.createPdfFromImages(
+        images = listOf(
+          com.example.documentviewer.pdftools.SelectedImageItem(Uri.fromFile(img1), "wm_p1.jpg"),
+          com.example.documentviewer.pdftools.SelectedImageItem(Uri.fromFile(img2), "wm_p2.jpg")
+        ),
+        outputBaseName = "WatermarkSrc",
+        pageSizeMode = com.example.documentviewer.pdftools.PdfPageSizeMode.A4_AUTO_FIT
+      )
+    }.getOrThrow().files.single()
+
+    val textWmRes = kotlinx.coroutines.runBlocking {
+      engine.applyWatermark(
+        sourcePdf = twoPagePdf,
+        mode = com.example.documentviewer.pdftools.WatermarkMode.TEXT,
+        text = "سري للغاية - CONFIDENTIAL",
+        textColorInt = android.graphics.Color.RED,
+        isBold = true,
+        imageUri = null,
+        opacity = 0.35f,
+        scaleFraction = 0.6f,
+        rotationDeg = -35,
+        position = com.example.documentviewer.pdftools.WatermarkPosition.TILED,
+        pageRangeSpec = "1-2",
+        outputFileName = "TextWmOut.pdf"
+      )
+    }
+    assertTrue(textWmRes.isSuccess)
+    val textWmPdf = textWmRes.getOrThrow().files.single()
+    assertEquals(2, kotlinx.coroutines.runBlocking { engine.inspectPdf(textWmPdf) }.getOrThrow().pageCount)
+
+    val imgWmRes = kotlinx.coroutines.runBlocking {
+      engine.applyWatermark(
+        sourcePdf = twoPagePdf,
+        mode = com.example.documentviewer.pdftools.WatermarkMode.IMAGE,
+        text = "",
+        textColorInt = android.graphics.Color.BLACK,
+        isBold = false,
+        imageUri = Uri.fromFile(logoPng),
+        opacity = 0.35f,
+        scaleFraction = 0.45f,
+        rotationDeg = 0,
+        position = com.example.documentviewer.pdftools.WatermarkPosition.BOTTOM_CORNER,
+        pageRangeSpec = "",
+        outputFileName = "ImageWmOut.pdf"
+      )
+    }
+    assertTrue(imgWmRes.isSuccess)
+    val imgWmPdf = imgWmRes.getOrThrow().files.single()
+    assertTrue(imgWmPdf.exists() && imgWmPdf.length() > 0L)
+
+    // Organize: move page 2 before page 1, rotate +90°, and delete page 1
+    val organizeRes = kotlinx.coroutines.runBlocking {
+      engine.organizePdf(
+        sourcePdf = twoPagePdf,
+        pageItems = listOf(
+          com.example.documentviewer.pdftools.OrganizePageItem(originalPageNumber = 2, rotationDeg = 90, isRemoved = false),
+          com.example.documentviewer.pdftools.OrganizePageItem(originalPageNumber = 1, rotationDeg = 0, isRemoved = true)
+        ),
+        outputFileName = "OrganizedOut.pdf"
+      )
+    }
+    assertTrue(organizeRes.isSuccess)
+    val orgPdf = organizeRes.getOrThrow().files.single()
+    com.tom_roush.pdfbox.pdmodel.PDDocument.load(orgPdf).use { doc ->
+      assertEquals(1, doc.numberOfPages)
+      assertEquals(90, doc.getPage(0).rotation)
+    }
+
+    listOf(img1, img2, logoPng, twoPagePdf, textWmPdf, imgWmPdf, orgPdf).forEach { it.delete() }
+  }
+
+  @Test
+  fun `AppUpdateSettingsCard in Monitoring state shows active monitoring without no-updates or GitHub strings`() {
+    composeTestRule.setContent {
+      LocalizedAppContainer(appLanguage = AppLanguage.ARABIC) {
+        MyApplicationTheme(darkTheme = false) {
+          com.example.documentviewer.ui.AppUpdateSettingsCard(
+            updateState = com.example.documentviewer.update.AppUpdateState.Monitoring(System.currentTimeMillis()),
+            autoCheckEnabled = true,
+            onAutoCheckChange = {},
+            onCheckForUpdates = {},
+            onCancelUpdate = {},
+            onRetryDownload = {},
+            onInstallUpdate = {},
+            onDismissUpdate = {}
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("app_update_card").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithText("لا توجد تحديثات", substring = true).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithText("No updates", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithText("GitHub", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithText("GITHUP", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+  }
+
   private fun fakeRequest(url: String): WebResourceRequest = object : WebResourceRequest {
     override fun getUrl(): Uri = Uri.parse(url)
     override fun isForMainFrame(): Boolean = false

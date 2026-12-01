@@ -60,8 +60,9 @@ class HtmlAndCodeRendererModule(
       descriptor.format.category == DocumentCategory.HTML ||
       ext in DocumentFormat.HTML_EXTENSIONS
 
+    val appLang = Uri.encode(java.util.Locale.getDefault().language.ifBlank { "en" })
     val viewerUrl = "${DocumentSecurityManager.SANDBOX_ORIGIN}/assets/viewer/code/code_viewer.html" +
-      "?doc=$encodedDoc&html=${if (isHtml) 1 else 0}&ext=${Uri.encode(ext)}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}"
+      "?doc=$encodedDoc&html=${if (isHtml) 1 else 0}&ext=${Uri.encode(ext)}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}&lang=$appLang"
     webView.loadUrl(viewerUrl)
   }
 

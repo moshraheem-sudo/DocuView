@@ -78,8 +78,9 @@ class PdfRendererModule(
 
     val docUrl = createSessionUrl(securityManager, descriptor)
     val encodedDoc = Uri.encode(docUrl)
+    val appLang = Uri.encode(java.util.Locale.getDefault().language.ifBlank { "en" })
     val viewerUrl = "${DocumentSecurityManager.SANDBOX_ORIGIN}/assets/viewer/pdf/pdf_viewer.html" +
-      "?doc=$encodedDoc&page=$currentPage&continuous=${if (continuousScroll) 1 else 0}&night=${if (nightMode) 1 else 0}"
+      "?doc=$encodedDoc&page=$currentPage&continuous=${if (continuousScroll) 1 else 0}&night=${if (nightMode) 1 else 0}&lang=$appLang"
     webView.loadUrl(viewerUrl)
   }
 

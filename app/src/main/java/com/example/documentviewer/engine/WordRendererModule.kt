@@ -78,8 +78,9 @@ class WordRendererModule(
     }
 
     val encodedDoc = Uri.encode(docUrl)
+    val appLang = Uri.encode(java.util.Locale.getDefault().language.ifBlank { "en" })
     val viewerUrl = "${DocumentSecurityManager.SANDBOX_ORIGIN}/assets/viewer/word/word_viewer.html" +
-      "?doc=$encodedDoc&legacy=${if (isLegacyDoc) 1 else 0}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}"
+      "?doc=$encodedDoc&legacy=${if (isLegacyDoc) 1 else 0}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}&lang=$appLang"
     webView.loadUrl(viewerUrl)
   }
 

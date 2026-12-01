@@ -166,11 +166,12 @@ fun ThumbnailsBottomSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp)
-    ) {
+    LocalizedModalContent {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp)
+      ) {
       Text(
         text = stringResource(R.string.action_thumbnails),
         style = MaterialTheme.typography.titleLarge,
@@ -312,6 +313,7 @@ fun ThumbnailsBottomSheet(
       }
     }
   }
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -326,11 +328,12 @@ fun BookmarksBottomSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp)
-    ) {
+    LocalizedModalContent {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp)
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -439,6 +442,7 @@ fun BookmarksBottomSheet(
       }
     }
   }
+  }
 }
 
 @Composable
@@ -449,7 +453,7 @@ fun GoToPageDialog(
   onDismiss: () -> Unit
 ) {
   var value by remember { mutableStateOf(currentPage.toString()) }
-  AlertDialog(
+  LocalizedAlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.goto_page_title)) },
     text = {
@@ -495,12 +499,13 @@ fun CompatibilityWarningsSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    LocalizedModalContent {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = SupportPartialAmber)
         Spacer(Modifier.width(8.dp))
@@ -531,6 +536,7 @@ fun CompatibilityWarningsSheet(
         }
       }
       Spacer(Modifier.height(16.dp))
+    }
     }
   }
 }
@@ -611,12 +617,19 @@ fun DocumentInfoSheet(
   }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    LocalizedModalContent { isModalArabic ->
+      val modalContext = androidx.compose.ui.platform.LocalContext.current
+      val localizedFormattedSize = remember(descriptor.sizeBytes, isModalArabic) {
+        if (descriptor.sizeBytes > 0) {
+          android.text.format.Formatter.formatShortFileSize(modalContext, descriptor.sizeBytes)
+        } else formattedSize
+      }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         FormatBadge(format = descriptor.format)
         Spacer(Modifier.width(10.dp))
@@ -642,7 +655,7 @@ fun DocumentInfoSheet(
         )
       )
       InfoRow(stringResource(R.string.doc_info_pages), "$totalPages")
-      InfoRow(stringResource(R.string.doc_info_size), formattedSize)
+      InfoRow(stringResource(R.string.doc_info_size), localizedFormattedSize)
       InfoRow(
         stringResource(R.string.doc_info_security),
         stringResource(R.string.doc_info_security_value)
@@ -650,13 +663,14 @@ fun DocumentInfoSheet(
       HorizontalDivider()
       InfoRow(
         stringResource(R.string.app_name_label),
-        "${stringResource(R.string.app_name)} • ${stringResource(R.string.version_value)}"
+        "${stringResource(R.string.app_name)} • v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})"
       )
       InfoRow(
         stringResource(R.string.developer_label),
         stringResource(R.string.developer_name)
       )
       Spacer(Modifier.height(16.dp))
+    }
     }
   }
 }
@@ -678,13 +692,14 @@ fun TextCopyAndExtractSheet(
   }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 20.dp, vertical = 8.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    LocalizedModalContent {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -824,6 +839,7 @@ fun TextCopyAndExtractSheet(
       }
 
       Spacer(Modifier.height(16.dp))
+    }
     }
   }
 }

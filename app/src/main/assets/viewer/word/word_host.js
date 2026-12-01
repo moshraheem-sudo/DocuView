@@ -194,7 +194,8 @@
         };
       });
 
-      const isArUi = /^ar/i.test(navigator.language || "") || state.dirMode === "rtl" || parsedComments.some((c) => /[\u0600-\u06FF]/.test(c.text));
+      const wordHostLang = (new URLSearchParams(window.location.search).get("lang") || navigator.language || "en").toLowerCase();
+      const isArUi = wordHostLang.startsWith("ar");
       const titleLabel = isArUi
         ? `💬 تعليقات المراجعة (${parsedComments.length})`
         : `💬 Review Comments (${parsedComments.length})`;
@@ -472,10 +473,12 @@
     document.body.classList.add("dir-" + state.dirMode);
   }
 
+  const wordUiLang = (new URLSearchParams(window.location.search).get("lang") || navigator.language || "en").toLowerCase();
+  const isWordArabicUi = wordUiLang.startsWith("ar");
   let lastSelectedText = "";
   const copyPill = document.createElement("div");
   copyPill.id = "docu-copy-pill";
-  copyPill.textContent = /^ar/i.test(navigator.language || "") ? "📋 نسخ" : "📋 Copy";
+  copyPill.textContent = isWordArabicUi ? "📋 نسخ" : "📋 Copy";
   function handleCopyPillTap(e) {
     e.preventDefault();
     e.stopPropagation();
@@ -494,7 +497,7 @@
     const sel = window.getSelection ? window.getSelection().toString().trim() : "";
     if (sel.length > 0) {
       lastSelectedText = sel;
-      copyPill.textContent = (/^ar/i.test(navigator.language || "") || /[\u0600-\u06FF]/.test(sel)) ? "📋 نسخ" : "📋 Copy";
+      copyPill.textContent = isWordArabicUi ? "📋 نسخ" : "📋 Copy";
       copyPill.classList.add("visible");
     } else {
       setTimeout(() => {

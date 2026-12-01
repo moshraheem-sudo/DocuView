@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.applet.ioajax"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.3.0"
+    versionCode = 4
+    versionName = "1.4.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -118,6 +118,8 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.webkit)
   implementation(libs.jackcess)
+  implementation(libs.pdfbox.android)
+  implementation(libs.androidx.exifinterface)
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

@@ -401,7 +401,7 @@ fun AppUpdateSettingsCard(
           }
         }
 
-        is AppUpdateState.UpToDate -> {
+        is AppUpdateState.Monitoring -> {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -414,7 +414,7 @@ fun AppUpdateSettingsCard(
               modifier = Modifier.size(20.dp)
             )
             Text(
-              text = stringResource(R.string.update_up_to_date, BuildConfig.VERSION_NAME),
+              text = stringResource(R.string.update_monitoring_status, BuildConfig.VERSION_NAME),
               style = MaterialTheme.typography.bodyMedium,
               color = SupportFullGreen,
               fontWeight = FontWeight.SemiBold,
@@ -957,17 +957,19 @@ fun ReaderSettingsSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    SettingsTabContent(
-      settings = settings,
-      onThemeChange = onThemeChange,
-      onLanguageChange = onLanguageChange,
-      onContinuousPdfChange = onContinuousPdfChange,
-      onKeepScreenOnChange = onKeepScreenOnChange,
-      onClearHistory = {
-        onClearHistory()
-        onDismiss()
-      },
-      showUpdateSection = false
-    )
+    LocalizedModalContent {
+      SettingsTabContent(
+        settings = settings,
+        onThemeChange = onThemeChange,
+        onLanguageChange = onLanguageChange,
+        onContinuousPdfChange = onContinuousPdfChange,
+        onKeepScreenOnChange = onKeepScreenOnChange,
+        onClearHistory = {
+          onClearHistory()
+          onDismiss()
+        },
+        showUpdateSection = false
+      )
+    }
   }
 }

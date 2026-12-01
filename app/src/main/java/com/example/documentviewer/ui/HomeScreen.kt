@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Brightness4
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Code
@@ -98,6 +99,8 @@ import com.example.documentviewer.data.ThemeMode
 import com.example.documentviewer.model.DocumentCategory
 import com.example.documentviewer.model.DocumentDescriptor
 import com.example.documentviewer.model.SupportLevel
+import com.example.documentviewer.pdftools.PdfToolType
+import com.example.documentviewer.pdftools.ui.PdfToolsTabContent
 import com.example.documentviewer.update.ReleaseInfo
 import com.example.ui.theme.AccessAccent
 import com.example.ui.theme.CodeAccent
@@ -144,7 +147,9 @@ fun HomeScreen(
   onRetryUpdateDownload: (ReleaseInfo) -> Unit = {},
   onInstallUpdate: () -> Unit = {},
   onDismissUpdate: () -> Unit = {},
-  onAutoCheckUpdatesChange: (Boolean) -> Unit = {}
+  onAutoCheckUpdatesChange: (Boolean) -> Unit = {},
+  onSelectPdfTool: (PdfToolType) -> Unit = {},
+  onQuickOpenPdfWithTool: (DocumentDescriptor, PdfToolType) -> Unit = { _, _ -> }
 ) {
   val snackbarHostState = remember { SnackbarHostState() }
 
@@ -231,7 +236,7 @@ fun HomeScreen(
         )
       },
       floatingActionButton = {
-        if (uiState.selectedTab != HomeTab.ENGINES) {
+        if (uiState.selectedTab != HomeTab.ENGINES && uiState.selectedTab != HomeTab.TOOLS) {
           FloatingActionButton(
             onClick = { onPickDocument(null) },
             containerColor = MaterialTheme.colorScheme.primary,
@@ -261,21 +266,28 @@ fun HomeScreen(
               selected = uiState.selectedTab == HomeTab.FOLDERS,
               onClick = { onSelectTab(HomeTab.FOLDERS) },
               icon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
-              label = { Text(stringResource(R.string.tab_folders), maxLines = 1) },
+              label = { Text(stringResource(R.string.tab_folders), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               modifier = Modifier.testTag("tab_folders")
+            )
+            NavigationBarItem(
+              selected = uiState.selectedTab == HomeTab.TOOLS,
+              onClick = { onSelectTab(HomeTab.TOOLS) },
+              icon = { Icon(Icons.Outlined.AutoFixHigh, contentDescription = null) },
+              label = { Text(stringResource(R.string.tab_tools), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+              modifier = Modifier.testTag("tab_tools")
             )
             NavigationBarItem(
               selected = uiState.selectedTab == HomeTab.FAVORITES,
               onClick = { onSelectTab(HomeTab.FAVORITES) },
               icon = { Icon(Icons.Outlined.StarBorder, contentDescription = null) },
-              label = { Text(stringResource(R.string.tab_favorites), maxLines = 1) },
+              label = { Text(stringResource(R.string.tab_favorites), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               modifier = Modifier.testTag("tab_favorites")
             )
             NavigationBarItem(
               selected = uiState.selectedTab == HomeTab.ENGINES,
               onClick = { onSelectTab(HomeTab.ENGINES) },
               icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-              label = { Text(stringResource(R.string.tab_settings), maxLines = 1) },
+              label = { Text(stringResource(R.string.tab_settings), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               modifier = Modifier.testTag("tab_formats")
             )
           }
@@ -306,6 +318,13 @@ fun HomeScreen(
               icon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
               label = { Text(stringResource(R.string.tab_folders)) },
               modifier = Modifier.testTag("tab_folders")
+            )
+            NavigationRailItem(
+              selected = uiState.selectedTab == HomeTab.TOOLS,
+              onClick = { onSelectTab(HomeTab.TOOLS) },
+              icon = { Icon(Icons.Outlined.AutoFixHigh, contentDescription = null) },
+              label = { Text(stringResource(R.string.tab_tools)) },
+              modifier = Modifier.testTag("tab_tools")
             )
             NavigationRailItem(
               selected = uiState.selectedTab == HomeTab.FAVORITES,
@@ -356,6 +375,17 @@ fun HomeScreen(
                 onDismissUpdate = onDismissUpdate,
                 onAutoCheckUpdatesChange = onAutoCheckUpdatesChange,
                 modifier = Modifier.fillMaxSize()
+              )
+            }
+            HomeTab.TOOLS -> {
+              PdfToolsTabContent(
+                recentPdfDocuments = uiState.recentDocuments,
+                gridColumns = gridColumns,
+                onSelectTool = onSelectPdfTool,
+                onQuickOpenPdfWithTool = onQuickOpenPdfWithTool,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .weight(1f)
               )
             }
             HomeTab.FOLDERS -> {
@@ -745,18 +775,20 @@ private fun DocumentCardItem(
   onRemove: () -> Unit
 ) {
   val context = LocalContext.current
-  val formattedSize = remember(descriptor.sizeBytes) {
+  val appLanguage = LocalAppLanguage.current
+  val activeLocale = remember(appLanguage) { resolveTargetLocale(appLanguage) }
+  val formattedSize = remember(descriptor.sizeBytes, activeLocale) {
     if (descriptor.sizeBytes > 0) Formatter.formatShortFileSize(context, descriptor.sizeBytes) else ""
   }
-  val relativeTime = remember(descriptor.lastOpenedAt) {
+  val relativeTime = remember(descriptor.lastOpenedAt, activeLocale) {
     DateUtils.getRelativeTimeSpanString(
       descriptor.lastOpenedAt,
       System.currentTimeMillis(),
       DateUtils.MINUTE_IN_MILLIS
     ).toString()
   }
-  val exactDate = remember(descriptor.lastOpenedAt) {
-    SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(descriptor.lastOpenedAt))
+  val exactDate = remember(descriptor.lastOpenedAt, activeLocale) {
+    SimpleDateFormat("yyyy/MM/dd", activeLocale).format(Date(descriptor.lastOpenedAt))
   }
   val isRecentFile = remember(descriptor.lastOpenedAt) {
     (System.currentTimeMillis() - descriptor.lastOpenedAt) <= 24L * 60L * 60L * 1000L

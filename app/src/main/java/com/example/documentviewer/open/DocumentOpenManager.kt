@@ -328,35 +328,60 @@ class DocumentOpenManager(private val context: Context) {
   }
 
   fun extractIncomingUri(intent: Intent?): Uri? {
-    if (intent == null) return null
-    val clipUri = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
-    val sourceExtraUri = intent.getStringExtra(DocumentViewerActivity.EXTRA_SOURCE_URI)
+    return extractAllIncomingUris(intent).firstOrNull()
+  }
+
+  fun extractAllIncomingUris(intent: Intent?): List<Uri> {
+    if (intent == null) return emptyList()
+    val result = LinkedHashSet<Uri>()
+
+    intent.data?.let { result.add(it) }
+    intent.getStringExtra(DocumentViewerActivity.EXTRA_SOURCE_URI)
       ?.takeIf { it.isNotBlank() }
       ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+      ?.let { result.add(it) }
 
-    return when (intent.action) {
-      Intent.ACTION_VIEW -> intent.data ?: sourceExtraUri ?: clipUri
-      Intent.ACTION_SEND -> {
-        val streamUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          @Suppress("DEPRECATION")
-          intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
-        streamUri ?: clipUri ?: intent.data ?: sourceExtraUri
-      }
-      Intent.ACTION_SEND_MULTIPLE -> {
-        val streamList = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          @Suppress("DEPRECATION")
-          intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-        }
-        streamList?.firstOrNull() ?: clipUri ?: intent.data ?: sourceExtraUri
-      }
-      else -> intent.data ?: sourceExtraUri ?: clipUri
+    val streamSingle = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(Intent.EXTRA_STREAM)
     }
+    streamSingle?.let { result.add(it) }
+
+    val streamList = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+    }
+    streamList?.forEach { if (it != null) result.add(it) }
+
+    intent.clipData?.let { clip ->
+      for (i in 0 until clip.itemCount) {
+        clip.getItemAt(i)?.uri?.let { result.add(it) }
+      }
+    }
+
+    return result.toList()
   }
+
+  fun isImageUri(uri: Uri): Boolean {
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+    if (mime.startsWith("image/", ignoreCase = true)) return true
+    val name = queryUriMetadata(uri, false).displayName
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in IMAGE_EXTENSIONS
+  }
+
+  fun isPdfUri(uri: Uri): Boolean {
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+    if (mime.equals("application/pdf", ignoreCase = true)) return true
+    val name = queryUriMetadata(uri, false).displayName
+    return name.substringAfterLast('.', "").equals("pdf", ignoreCase = true)
+  }
+
+  private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif")
 
   fun buildDocumentKey(uri: Uri, displayName: String, sizeBytes: Long): String {
     return sha256Short("${uri}_${displayName}_$sizeBytes")

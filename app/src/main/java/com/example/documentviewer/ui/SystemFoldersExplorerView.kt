@@ -500,7 +500,7 @@ fun SystemFoldersExplorerView(
 
   if (showCreateFolderDialog) {
     var folderNameInput by remember { mutableStateOf("") }
-    AlertDialog(
+    LocalizedAlertDialog(
       onDismissRequest = { showCreateFolderDialog = false },
       title = { Text(stringResource(R.string.new_folder_dialog_title)) },
       text = {
@@ -544,8 +544,10 @@ private fun SystemFolderCard(
   onClick: () -> Unit,
   onAddFileClick: () -> Unit
 ) {
-  val formattedDate = remember(folder.lastModifiedAt) {
-    SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(folder.lastModifiedAt))
+  val appLanguage = LocalAppLanguage.current
+  val activeLocale = remember(appLanguage) { resolveTargetLocale(appLanguage) }
+  val formattedDate = remember(folder.lastModifiedAt, activeLocale) {
+    SimpleDateFormat("yyyy/MM/dd", activeLocale).format(Date(folder.lastModifiedAt))
   }
 
   Surface(
@@ -680,18 +682,20 @@ private fun ExplorerDocumentFileRow(
   onToggleFavorite: () -> Unit
 ) {
   val context = LocalContext.current
-  val formattedSize = remember(descriptor.sizeBytes) {
+  val appLanguage = LocalAppLanguage.current
+  val activeLocale = remember(appLanguage) { resolveTargetLocale(appLanguage) }
+  val formattedSize = remember(descriptor.sizeBytes, activeLocale) {
     if (descriptor.sizeBytes > 0) Formatter.formatShortFileSize(context, descriptor.sizeBytes) else ""
   }
-  val relativeTime = remember(descriptor.lastOpenedAt) {
+  val relativeTime = remember(descriptor.lastOpenedAt, activeLocale) {
     DateUtils.getRelativeTimeSpanString(
       descriptor.lastOpenedAt,
       System.currentTimeMillis(),
       DateUtils.MINUTE_IN_MILLIS
     ).toString()
   }
-  val exactDate = remember(descriptor.lastOpenedAt) {
-    SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date(descriptor.lastOpenedAt))
+  val exactDate = remember(descriptor.lastOpenedAt, activeLocale) {
+    SimpleDateFormat("yyyy/MM/dd", activeLocale).format(Date(descriptor.lastOpenedAt))
   }
   val isRecentFile = remember(descriptor.lastOpenedAt) {
     (System.currentTimeMillis() - descriptor.lastOpenedAt) <= 24L * 60L * 60L * 1000L

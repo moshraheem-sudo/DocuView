@@ -69,8 +69,9 @@ class ExcelRendererModule(
     val docUrl = createSessionUrl(securityManager, descriptor)
     val encodedDoc = Uri.encode(docUrl)
     val ext = descriptor.displayName.substringAfterLast('.', "").lowercase()
+    val appLang = Uri.encode(java.util.Locale.getDefault().language.ifBlank { "en" })
     val viewerUrl = "${DocumentSecurityManager.SANDBOX_ORIGIN}/assets/viewer/excel/excel_viewer.html" +
-      "?doc=$encodedDoc&ext=${Uri.encode(ext)}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}"
+      "?doc=$encodedDoc&ext=${Uri.encode(ext)}&night=${if (nightMode) 1 else 0}&dir=${directionMode.jsValue}&lang=$appLang"
     webView.loadUrl(viewerUrl)
   }
 

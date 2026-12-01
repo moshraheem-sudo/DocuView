@@ -44,7 +44,7 @@ data class ReleaseInfo(
 sealed interface AppUpdateState {
   data object Idle : AppUpdateState
   data object Checking : AppUpdateState
-  data class UpToDate(val checkedAtMillis: Long) : AppUpdateState
+  data class Monitoring(val checkedAtMillis: Long) : AppUpdateState
   data class UpdateAvailable(val release: ReleaseInfo) : AppUpdateState
   data class Downloading(
     val release: ReleaseInfo,
@@ -73,19 +73,138 @@ class AppUpdateManager(private val context: Context) {
 
   suspend fun fetchLatestRelease(): Result<ReleaseInfo?> = withContext(Dispatchers.IO) {
     runCatching {
+      val candidates = mutableListOf<ReleaseInfo>()
+
       val latestResponse = executeApiGet(LATEST_RELEASE_ENDPOINT)
       if (latestResponse.code == HttpURLConnection.HTTP_OK) {
-        parseReleaseFromJson(latestResponse.body)
-      } else if (latestResponse.code == HttpURLConnection.HTTP_NOT_FOUND) {
-        val listResponse = executeApiGet(RELEASES_LIST_ENDPOINT)
-        if (listResponse.code == HttpURLConnection.HTTP_OK) {
-          parseLatestReleaseFromArrayJson(listResponse.body)
-        } else {
-          throw IOException(context.getString(R.string.update_error_server, listResponse.code))
-        }
-      } else {
+        parseReleaseFromJson(latestResponse.body)?.let { candidates.add(it) }
+      } else if (latestResponse.code != HttpURLConnection.HTTP_NOT_FOUND && latestResponse.code >= 500) {
         throw IOException(context.getString(R.string.update_error_server, latestResponse.code))
       }
+
+      val listResponse = executeApiGet(RELEASES_LIST_ENDPOINT)
+      if (listResponse.code == HttpURLConnection.HTTP_OK) {
+        parseAllReleasesFromArrayJson(listResponse.body).forEach { candidates.add(it) }
+      } else if (candidates.isEmpty() && listResponse.code != HttpURLConnection.HTTP_NOT_FOUND && listResponse.code >= 500) {
+        throw IOException(context.getString(R.string.update_error_server, listResponse.code))
+      }
+
+      if (candidates.isEmpty()) {
+        fetchTagOrRawFallbackRelease()?.let { candidates.add(it) }
+      }
+
+      candidates.maxWithOrNull { a, b -> compareVersions(a.versionName, b.versionName) }
+    }
+  }
+
+  private fun fetchTagOrRawFallbackRelease(): ReleaseInfo? {
+    val tagsResp = runCatching { executeApiGet(TAGS_LIST_ENDPOINT) }.getOrNull()
+    if (tagsResp != null && tagsResp.code == HttpURLConnection.HTTP_OK) {
+      val tags = runCatching { JSONArray(tagsResp.body) }.getOrNull()
+      if (tags != null) {
+        for (i in 0 until tags.length()) {
+          val tagObj = tags.optJSONObject(i) ?: continue
+          val tagName = tagObj.optString("name", "").trim()
+          val ver = normalizeVersionTag(tagName)
+          if (ver.isBlank()) continue
+          val tagApkUrl = "$REPO_RELEASE_DOWNLOAD_BASE/$tagName/DocuView.apk"
+          val size = headContentLength(tagApkUrl)
+          if (size >= 0L) {
+            return ReleaseInfo(
+              versionName = ver,
+              title = "v$ver",
+              notes = "",
+              downloadUrl = tagApkUrl,
+              sizeBytes = size,
+              assetName = "DocuView.apk"
+            )
+          }
+        }
+      }
+    }
+
+    for (branch in listOf("main", "master")) {
+      val gradleResp = runCatching {
+        executePlainGet("$REPO_RAW_BASE/$branch/app/build.gradle.kts")
+      }.getOrNull() ?: continue
+      if (gradleResp.code == HttpURLConnection.HTTP_OK) {
+        val ver = Regex("""versionName\s*=\s*["']([^"']+)["']""")
+          .find(gradleResp.body)?.groupValues?.getOrNull(1)
+          ?.let { normalizeVersionTag(it) }
+          .orEmpty()
+        if (ver.isNotBlank()) {
+          val rawApkUrl = "$REPO_RAW_BASE/$branch/DocuView.apk"
+          val size = headContentLength(rawApkUrl)
+          if (size >= 0L) {
+            return ReleaseInfo(
+              versionName = ver,
+              title = "v$ver",
+              notes = "",
+              downloadUrl = rawApkUrl,
+              sizeBytes = size,
+              assetName = "DocuView.apk"
+            )
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  private fun executePlainGet(urlString: String): HttpResponse {
+    var connection: HttpURLConnection? = null
+    return try {
+      connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 10_000
+        readTimeout = 12_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "DocuView-Android/${BuildConfig.VERSION_NAME}")
+      }
+      val code = connection.responseCode
+      val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+      val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+      HttpResponse(code, body)
+    } finally {
+      runCatching { connection?.disconnect() }
+    }
+  }
+
+  private fun headContentLength(urlString: String): Long {
+    var conn: HttpURLConnection? = null
+    return try {
+      var currentUrl = urlString
+      repeat(MAX_REDIRECTS) {
+        conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+          requestMethod = "HEAD"
+          connectTimeout = 8_000
+          readTimeout = 10_000
+          instanceFollowRedirects = false
+          setRequestProperty("User-Agent", "DocuView-Android/${BuildConfig.VERSION_NAME}")
+        }
+        val code = conn!!.responseCode
+        if (code in listOf(301, 302, 303, 307, 308)) {
+          val next = conn!!.getHeaderField("Location")
+          conn!!.disconnect()
+          if (next.isNullOrBlank()) return -1L
+          currentUrl = URL(URL(currentUrl), next).toString()
+        } else {
+          return if (code in 200..299) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+              conn!!.contentLengthLong.coerceAtLeast(0L)
+            } else {
+              conn!!.contentLength.toLong().coerceAtLeast(0L)
+            }
+          } else {
+            -1L
+          }
+        }
+      }
+      -1L
+    } catch (_: Throwable) {
+      -1L
+    } finally {
+      runCatching { conn?.disconnect() }
     }
   }
 
@@ -435,7 +554,13 @@ class AppUpdateManager(private val context: Context) {
     private const val LATEST_RELEASE_ENDPOINT =
       "https://api.github.com/repos/moshraheem-sudo/DocuView/releases/latest"
     private const val RELEASES_LIST_ENDPOINT =
-      "https://api.github.com/repos/moshraheem-sudo/DocuView/releases?per_page=5"
+      "https://api.github.com/repos/moshraheem-sudo/DocuView/releases?per_page=10"
+    private const val TAGS_LIST_ENDPOINT =
+      "https://api.github.com/repos/moshraheem-sudo/DocuView/tags?per_page=10"
+    private const val REPO_RELEASE_DOWNLOAD_BASE =
+      "https://github.com/moshraheem-sudo/DocuView/releases/download"
+    private const val REPO_RAW_BASE =
+      "https://raw.githubusercontent.com/moshraheem-sudo/DocuView"
 
     fun parseReleaseFromJson(jsonString: String): ReleaseInfo? {
       if (jsonString.isBlank()) return null
@@ -444,14 +569,19 @@ class AppUpdateManager(private val context: Context) {
     }
 
     fun parseLatestReleaseFromArrayJson(jsonArrayString: String): ReleaseInfo? {
-      if (jsonArrayString.isBlank()) return null
-      val array = runCatching { JSONArray(jsonArrayString) }.getOrNull() ?: return null
+      return parseAllReleasesFromArrayJson(jsonArrayString)
+        .maxWithOrNull { a, b -> compareVersions(a.versionName, b.versionName) }
+    }
+
+    fun parseAllReleasesFromArrayJson(jsonArrayString: String): List<ReleaseInfo> {
+      if (jsonArrayString.isBlank()) return emptyList()
+      val array = runCatching { JSONArray(jsonArrayString) }.getOrNull() ?: return emptyList()
+      val list = mutableListOf<ReleaseInfo>()
       for (i in 0 until array.length()) {
         val obj = array.optJSONObject(i) ?: continue
-        val parsed = parseReleaseObject(obj)
-        if (parsed != null) return parsed
+        parseReleaseObject(obj)?.let { list.add(it) }
       }
-      return null
+      return list
     }
 
     private fun parseReleaseObject(obj: JSONObject): ReleaseInfo? {

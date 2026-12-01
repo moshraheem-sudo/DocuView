@@ -15,8 +15,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,12 +30,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.documentviewer.DocumentViewerActivity
 import com.example.documentviewer.data.SystemFolderItem
 import com.example.documentviewer.data.ThemeMode
+import com.example.documentviewer.model.DocumentDescriptor
 import com.example.documentviewer.open.DocumentOpenManager
+import com.example.documentviewer.pdftools.PdfToolType
+import com.example.documentviewer.pdftools.PdfToolsViewModel
+import com.example.documentviewer.pdftools.ui.PdfToolWorkspaceSheet
 import com.example.documentviewer.ui.HomeScreen
 import com.example.documentviewer.ui.HomeTab
 import com.example.documentviewer.ui.HomeViewModel
 import com.example.documentviewer.ui.LocalizedAppContainer
 import com.example.documentviewer.ui.UpdateActionEvent
+import com.example.documentviewer.ui.createLocalizedContext
+import com.example.documentviewer.ui.resolveTargetLocale
 import com.example.documentviewer.update.AppUpdateManager
 import com.example.ui.theme.MyApplicationTheme
 
@@ -47,9 +55,17 @@ private class PersistableOpenDocumentContract : ActivityResultContracts.OpenDocu
 
 class MainActivity : ComponentActivity() {
   private val homeViewModel: HomeViewModel by viewModels()
+  private val pdfToolsViewModel: PdfToolsViewModel by viewModels()
   private var autoPromptedStoragePermission = false
   private var autoPromptedNotificationPermission = false
   private val updateManager by lazy { AppUpdateManager(this) }
+  private val openManager by lazy { DocumentOpenManager(this) }
+
+  private fun localizedString(@StringRes resId: Int, vararg args: Any): String {
+    val locale = resolveTargetLocale(homeViewModel.uiState.value.settings.appLanguage)
+    val ctx = createLocalizedContext(this, locale)
+    return if (args.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *args)
+  }
 
   private fun safeStartActivity(
     intent: Intent,
@@ -61,7 +77,7 @@ class MainActivity : ComponentActivity() {
     } catch (_: SecurityException) {
       Toast.makeText(
         this,
-        getString(R.string.file_unavailable_reselect),
+        localizedString(R.string.file_unavailable_reselect),
         Toast.LENGTH_LONG
       ).show()
       false
@@ -71,7 +87,7 @@ class MainActivity : ComponentActivity() {
       } else {
         Toast.makeText(
           this,
-          getString(R.string.error_no_external_app),
+          localizedString(R.string.error_no_external_app),
           Toast.LENGTH_SHORT
         ).show()
       }
@@ -79,13 +95,115 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun handleIncomingShareIntent(incoming: Intent?) {
+    if (incoming == null) return
+    val action = incoming.action
+    if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+    val uris = openManager.extractAllIncomingUris(incoming)
+    if (uris.isEmpty()) return
+
+    val imageUris = uris.filter { openManager.isImageUri(it) }
+    val pdfUris = uris.filter { openManager.isPdfUri(it) }
+
+    when {
+      imageUris.isNotEmpty() && imageUris.size == uris.size -> {
+        homeViewModel.selectTab(HomeTab.TOOLS)
+        pdfToolsViewModel.addImageUris(imageUris)
+        Toast.makeText(
+          this,
+          localizedString(R.string.shared_images_loaded_toast, imageUris.size),
+          Toast.LENGTH_SHORT
+        ).show()
+      }
+      pdfUris.size >= 2 -> {
+        homeViewModel.selectTab(HomeTab.TOOLS)
+        pdfToolsViewModel.addMergePdfUris(pdfUris)
+        Toast.makeText(
+          this,
+          localizedString(R.string.shared_pdfs_loaded_toast, pdfUris.size),
+          Toast.LENGTH_SHORT
+        ).show()
+      }
+      else -> {
+        val targetUri = uris.first()
+        homeViewModel.openPickedUri(targetUri, incoming.flags) { descriptor ->
+          safeStartActivity(DocumentViewerActivity.createLaunchIntent(this, descriptor))
+        }
+      }
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
 
+    if (savedInstanceState == null) {
+      handleIncomingShareIntent(intent)
+    }
+
     setContent {
       val uiState by homeViewModel.uiState.collectAsStateWithLifecycle()
+      val pdfToolsState by pdfToolsViewModel.uiState.collectAsStateWithLifecycle()
       var targetFolderForImport by remember { mutableStateOf<SystemFolderItem?>(null) }
+      var pendingToolForPdfPick by remember { mutableStateOf(PdfToolType.SPLIT_PDF) }
+      var pendingSaveDescriptor by remember { mutableStateOf<DocumentDescriptor?>(null) }
+
+      val pickMultipleImagesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(50)
+      ) { uris ->
+        if (uris.isNotEmpty()) {
+          pdfToolsViewModel.addImageUris(uris)
+        }
+      }
+
+      val pickWatermarkImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+      ) { uri ->
+        if (uri != null) {
+          pdfToolsViewModel.setWatermarkImage(uri)
+        }
+      }
+
+      val pickSinglePdfForToolLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+      ) { uri ->
+        if (uri != null) {
+          pdfToolsViewModel.selectPdfFromUri(uri, pendingToolForPdfPick)
+        }
+      }
+
+      val pickMergePdfsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+      ) { uris ->
+        if (uris.isNotEmpty()) {
+          pdfToolsViewModel.addMergePdfUris(uris)
+        }
+      }
+
+      val saveToolOutputLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+      ) { destUri ->
+        val desc = pendingSaveDescriptor
+        pendingSaveDescriptor = null
+        if (destUri != null && desc != null) {
+          pdfToolsViewModel.saveDescriptorToDeviceUri(desc, destUri) { res ->
+            res.onSuccess {
+              Toast.makeText(
+                this@MainActivity,
+                localizedString(R.string.file_saved_to_device),
+                Toast.LENGTH_SHORT
+              ).show()
+            }.onFailure {
+              Toast.makeText(
+                this@MainActivity,
+                localizedString(R.string.error_permission_denied),
+                Toast.LENGTH_SHORT
+              ).show()
+            }
+          }
+        }
+      }
 
       val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -125,7 +243,7 @@ class MainActivity : ComponentActivity() {
         homeViewModel.scanDeviceWithFeedback { folderCount, fileCount ->
           Toast.makeText(
             this@MainActivity,
-            getString(R.string.scan_complete_toast, folderCount, fileCount),
+            localizedString(R.string.scan_complete_toast, folderCount, fileCount),
             Toast.LENGTH_SHORT
           ).show()
         }
@@ -151,9 +269,9 @@ class MainActivity : ComponentActivity() {
               )
             )
           } catch (_: SecurityException) {
-            Toast.makeText(this@MainActivity, getString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@MainActivity, localizedString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
           } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this@MainActivity, getString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
           }
         }
       }
@@ -188,7 +306,7 @@ class MainActivity : ComponentActivity() {
           homeViewModel.addDocumentToFolder(uri, folder) {
             Toast.makeText(
               this@MainActivity,
-              getString(R.string.file_added_to_folder_success),
+              localizedString(R.string.file_added_to_folder_success),
               Toast.LENGTH_SHORT
             ).show()
           }
@@ -210,9 +328,9 @@ class MainActivity : ComponentActivity() {
               try {
                 openDocumentLauncher.launch(DocumentOpenManager.SUPPORTED_PICKER_MIME_TYPES)
               } catch (_: SecurityException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
               } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
               }
             },
             onOpenDocument = { descriptor ->
@@ -253,9 +371,9 @@ class MainActivity : ComponentActivity() {
               try {
                 openDocumentTreeLauncher.launch(null)
               } catch (_: SecurityException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
               } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
               }
             },
             onRequestStoragePermission = {
@@ -265,7 +383,7 @@ class MainActivity : ComponentActivity() {
               homeViewModel.createNewFolder(name, parentFolder)
               Toast.makeText(
                 this@MainActivity,
-                getString(R.string.folder_created_success),
+                localizedString(R.string.folder_created_success),
                 Toast.LENGTH_SHORT
               ).show()
             },
@@ -274,9 +392,9 @@ class MainActivity : ComponentActivity() {
               try {
                 addFileToFolderLauncher.launch(DocumentOpenManager.SUPPORTED_PICKER_MIME_TYPES)
               } catch (_: SecurityException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_permission_denied), Toast.LENGTH_SHORT).show()
               } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this@MainActivity, getString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
               }
             },
             onRescanDevice = {
@@ -286,7 +404,7 @@ class MainActivity : ComponentActivity() {
               homeViewModel.scanDeviceWithFeedback { folderCount, fileCount ->
                 Toast.makeText(
                   this@MainActivity,
-                  getString(R.string.scan_complete_toast, folderCount, fileCount),
+                  localizedString(R.string.scan_complete_toast, folderCount, fileCount),
                   Toast.LENGTH_SHORT
                 ).show()
               }
@@ -296,11 +414,146 @@ class MainActivity : ComponentActivity() {
             onRetryUpdateDownload = homeViewModel::startOrRetryUpdateDownload,
             onInstallUpdate = homeViewModel::installDownloadedUpdate,
             onDismissUpdate = homeViewModel::dismissUpdateState,
-            onAutoCheckUpdatesChange = homeViewModel::setAutoCheckUpdates
+            onAutoCheckUpdatesChange = homeViewModel::setAutoCheckUpdates,
+            onSelectPdfTool = { tool ->
+              pdfToolsViewModel.openTool(tool)
+            },
+            onQuickOpenPdfWithTool = { descriptor, tool ->
+              pdfToolsViewModel.selectPdfFromLibrary(descriptor, tool)
+            }
           )
+
+          if (pdfToolsState.activeTool != null) {
+            PdfToolWorkspaceSheet(
+              state = pdfToolsState,
+              libraryDocuments = uiState.recentDocuments,
+              onDismiss = pdfToolsViewModel::closeTool,
+              onPickImages = {
+                try {
+                  pickMultipleImagesLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                  )
+                } catch (_: ActivityNotFoundException) {
+                  Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                }
+              },
+              onRemoveImageAt = pdfToolsViewModel::removeSelectedImage,
+              onMoveImageAt = pdfToolsViewModel::moveSelectedImage,
+              onImageOutputNameChange = pdfToolsViewModel::updateImageOutputName,
+              onImagePageSizeModeChange = pdfToolsViewModel::updateImagePageSizeMode,
+              onCreatePdfFromImages = {
+                pdfToolsViewModel.runImagesToPdf { homeViewModel.refreshSystemFolders() }
+              },
+              onPickPdfFromDevice = { tool ->
+                pendingToolForPdfPick = tool
+                try {
+                  pickSinglePdfForToolLauncher.launch(arrayOf("application/pdf"))
+                } catch (_: ActivityNotFoundException) {
+                  Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                }
+              },
+              onPickPdfFromLibrary = pdfToolsViewModel::selectPdfFromLibrary,
+              onSplitModeChange = pdfToolsViewModel::updateSplitMode,
+              onSplitRangeChange = pdfToolsViewModel::updateSplitRangeSpec,
+              onSplitChunkSizeChange = pdfToolsViewModel::updateSplitChunkSize,
+              onSplitOutputNameChange = pdfToolsViewModel::updateSplitOutputName,
+              onRunSplitPdf = {
+                pdfToolsViewModel.runSplitPdf { homeViewModel.refreshSystemFolders() }
+              },
+              onToggleEmbeddedImage = pdfToolsViewModel::toggleEmbeddedImageSelection,
+              onTogglePageRemoval = pdfToolsViewModel::togglePageRemovalSelection,
+              onRunCleanPdf = {
+                pdfToolsViewModel.runCleanImagesAndPages { homeViewModel.refreshSystemFolders() }
+              },
+              onCompressionLevelChange = pdfToolsViewModel::updateCompressionLevel,
+              onRunCompressPdf = {
+                pdfToolsViewModel.runCompressPdf { homeViewModel.refreshSystemFolders() }
+              },
+              onAddMergePdfs = {
+                try {
+                  pickMergePdfsLauncher.launch(arrayOf("application/pdf"))
+                } catch (_: ActivityNotFoundException) {
+                  Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                }
+              },
+              onAddAllLibraryPdfsToMerge = {
+                pdfToolsViewModel.addAllLibraryPdfsToMerge(uiState.recentDocuments)
+              },
+              onClearMergeItems = pdfToolsViewModel::clearMergeItems,
+              onRemoveMergeItem = pdfToolsViewModel::removeMergeItem,
+              onMoveMergeItem = pdfToolsViewModel::moveMergeItem,
+              onMergeOutputNameChange = pdfToolsViewModel::updateMergeOutputName,
+              onRunMergePdfs = {
+                pdfToolsViewModel.runMergePdfs { homeViewModel.refreshSystemFolders() }
+              },
+              onSwitchToUnlockCurrentPdf = pdfToolsViewModel::switchToUnlockCurrentPdf,
+              onUnlockPasswordChange = pdfToolsViewModel::updateUnlockPassword,
+              onUnlockOutputNameChange = pdfToolsViewModel::updateUnlockOutputName,
+              onRunUnlockPdf = {
+                pdfToolsViewModel.runUnlockPdf { homeViewModel.refreshSystemFolders() }
+              },
+              onProtectPasswordChange = pdfToolsViewModel::updateProtectPassword,
+              onProtectConfirmPasswordChange = pdfToolsViewModel::updateProtectConfirmPassword,
+              onProtectDisallowCopyPrintChange = pdfToolsViewModel::updateProtectDisallowCopyPrint,
+              onProtectOutputNameChange = pdfToolsViewModel::updateProtectOutputName,
+              onRunProtectPdf = {
+                pdfToolsViewModel.runProtectPdf { homeViewModel.refreshSystemFolders() }
+              },
+              onWatermarkModeChange = pdfToolsViewModel::updateWatermarkMode,
+              onWatermarkTextChange = pdfToolsViewModel::updateWatermarkText,
+              onWatermarkColorChange = pdfToolsViewModel::updateWatermarkColor,
+              onWatermarkBoldChange = pdfToolsViewModel::updateWatermarkBold,
+              onPickWatermarkImage = {
+                try {
+                  pickWatermarkImageLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                  )
+                } catch (_: ActivityNotFoundException) {
+                  Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                }
+              },
+              onWatermarkOpacityChange = pdfToolsViewModel::updateWatermarkOpacity,
+              onWatermarkScaleChange = pdfToolsViewModel::updateWatermarkScale,
+              onWatermarkRotationChange = pdfToolsViewModel::updateWatermarkRotation,
+              onWatermarkPositionChange = pdfToolsViewModel::updateWatermarkPosition,
+              onWatermarkPageRangeChange = pdfToolsViewModel::updateWatermarkPageRange,
+              onWatermarkOutputNameChange = pdfToolsViewModel::updateWatermarkOutputName,
+              onRunApplyWatermark = {
+                pdfToolsViewModel.runApplyWatermark { homeViewModel.refreshSystemFolders() }
+              },
+              onRotateOrganizePage = pdfToolsViewModel::rotateOrganizePage,
+              onRotateAllOrganizePages = pdfToolsViewModel::rotateAllOrganizePages,
+              onMoveOrganizePage = pdfToolsViewModel::moveOrganizePage,
+              onToggleRemoveOrganizePage = pdfToolsViewModel::toggleRemoveOrganizePage,
+              onResetOrganizePages = pdfToolsViewModel::resetOrganizePages,
+              onOrganizeOutputNameChange = pdfToolsViewModel::updateOrganizeOutputName,
+              onRunOrganizePdf = {
+                pdfToolsViewModel.runOrganizePdf { homeViewModel.refreshSystemFolders() }
+              },
+              onOpenOutputDocument = { descriptor ->
+                safeStartActivity(
+                  DocumentViewerActivity.createLaunchIntent(this@MainActivity, descriptor)
+                )
+              },
+              onSaveOutputCopy = { descriptor ->
+                pendingSaveDescriptor = descriptor
+                try {
+                  saveToolOutputLauncher.launch(descriptor.displayName)
+                } catch (_: ActivityNotFoundException) {
+                  Toast.makeText(this@MainActivity, localizedString(R.string.error_no_external_app), Toast.LENGTH_SHORT).show()
+                }
+              }
+            )
+          }
         }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingShareIntent(intent)
   }
 
   override fun onResume() {
